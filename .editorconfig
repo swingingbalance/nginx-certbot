@@ -1,0 +1,12 @@
+root = true
+
+# 统一文本文件编码，避免中文注释、域名说明、部署文档在不同编辑器中出现乱码。
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Markdown 有时需要行尾两个空格换行，因此不强制裁剪行尾空格。
+[*.md]
+trim_trailing_whitespace = false

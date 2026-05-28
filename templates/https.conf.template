@@ -1,0 +1,88 @@
+# WebSocket 或 HTTP Upgrade 场景需要正确设置 Connection 头。
+# map 必须放在 server 外层；conf.d/*.conf 默认会被 nginx include 到 http 上下文中。
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    '' close;
+}
+
+# 
+# 证书签发成功后，80 端口继续保留 ACME challenge 路径，其余请求跳转 HTTPS。
+server {
+    listen 80;
+    server_name ${CERTBOT_SERVER_NAMES};
+
+    # 显式声明 UTF-8，避免 nginx 自身返回文本时出现中文乱码。
+    charset utf-8;
+
+    # 续期时 certbot 仍然需要通过 HTTP-01 challenge 验证域名。
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        try_files $uri =404;
+    }
+
+    # 业务流量统一跳转到 HTTPS，ACME challenge 不跳转。
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# HTTPS 主站配置。证书路径由 PRIMARY_DOMAIN 决定，即 CERTBOT_DOMAINS 的第一个域名。
+server {
+    listen 443 ssl http2;
+    server_name ${CERTBOT_SERVER_NAMES};
+
+    # certbot 申请成功后会生成这两个文件；没有证书前不会启用本模板。
+    ssl_certificate /etc/letsencrypt/live/${PRIMARY_DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${PRIMARY_DOMAIN}/privkey.pem;
+
+    # 仅启用现代 TLS 协议版本；老旧 TLS 1.0/1.1 不再建议使用。
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+
+    # 显式声明 UTF-8，避免 nginx 返回错误页或静态文本时中文乱码。
+    charset utf-8;
+
+    # 上传体积限制，默认由 NGINX_CLIENT_MAX_BODY_SIZE 控制。
+    client_max_body_size ${NGINX_CLIENT_MAX_BODY_SIZE};
+
+    # 续期时仍然允许 certbot 写入并访问 challenge 文件。
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        try_files $uri =404;
+    }
+
+    # 
+    # HTTPS 业务流量反代到后端服务。
+    # 后端地址来自 UPSTREAM，例如 http://app:80 或 http://api:3000。
+    location / {
+        proxy_pass ${UPSTREAM};
+        proxy_http_version 1.1;
+
+        # 
+        # 流式数据代理关键配置：
+        # - proxy_buffering off：关闭响应缓冲，后端每次 flush 的数据尽快转发给客户端。
+        # - proxy_request_buffering off：关闭请求缓冲，适合上传流或边读边处理的接口。
+        # - gzip off：避免压缩层合并小块数据，影响 SSE、AI token 流、长轮询的实时性。
+        # - X-Accel-Buffering: no：显式告诉 nginx 和部分兼容组件不要缓冲响应。
+        proxy_buffering off;
+        proxy_request_buffering off;
+        gzip off;
+        add_header X-Accel-Buffering no always;
+
+        # 流式连接可能持续很久，默认读写超时放宽到 1 小时，可用环境变量调整。
+        proxy_connect_timeout ${NGINX_PROXY_CONNECT_TIMEOUT};
+        proxy_send_timeout ${NGINX_PROXY_SEND_TIMEOUT};
+        proxy_read_timeout ${NGINX_PROXY_READ_TIMEOUT};
+
+        # 把原始 Host、客户端 IP、访问协议传给后端，便于生成正确回调地址和访问日志。
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # 支持 WebSocket / SSE 等需要连接升级的场景。
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+    }
+}

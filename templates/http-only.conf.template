@@ -1,0 +1,54 @@
+# 这个模板用于“首次申请证书前”的 HTTP 阶段。
+# 此时还没有真实证书，nginx 只监听 80 端口，保证 Let's Encrypt 可以访问
+# http://你的域名/.well-known/acme-challenge/... 完成 HTTP-01 校验。
+server {
+    # HTTP-01 必须开放 80 端口，不能只开放 443。
+    listen 80;
+
+    # 由 CERTBOT_DOMAINS 渲染而来，例如 example.com www.example.com。
+    server_name ${CERTBOT_SERVER_NAMES};
+
+    # 显式声明 UTF-8，避免 nginx 返回的文本类响应出现中文乱码。
+    charset utf-8;
+
+    # 上传体积限制，默认由 NGINX_CLIENT_MAX_BODY_SIZE 控制。
+    client_max_body_size ${NGINX_CLIENT_MAX_BODY_SIZE};
+
+    # 
+    # certbot 会把 challenge 文件写入 /var/www/certbot。
+    # 这里必须优先匹配，不能被下面的反代规则转发到业务后端。
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        try_files $uri =404;
+    }
+
+    # 
+    # 证书申请期间，普通 HTTP 请求仍然可以反代到业务服务。
+    # UPSTREAM 默认是 http://app:8080，也可以在 docker-compose.yml 中改成你的服务地址。
+    location / {
+        proxy_pass ${UPSTREAM};
+        proxy_http_version 1.1;
+
+        # 
+        # 流式数据代理关键配置：
+        # - proxy_buffering off：不要等后端响应攒满缓冲区再发给客户端，适合 SSE、AI token 流、长轮询。
+        # - proxy_request_buffering off：请求体不落 nginx 缓冲，适合上传流或边传边处理。
+        # - gzip off：避免压缩层把小块流式响应合并，导致前端迟迟收不到增量数据。
+        # - X-Accel-Buffering: no：显式告诉 nginx 及部分上游链路不要缓冲。
+        proxy_buffering off;
+        proxy_request_buffering off;
+        gzip off;
+        add_header X-Accel-Buffering no always;
+
+        # 流式接口通常连接时间较长，读写超时默认放宽到 1 小时。
+        proxy_connect_timeout ${NGINX_PROXY_CONNECT_TIMEOUT};
+        proxy_send_timeout ${NGINX_PROXY_SEND_TIMEOUT};
+        proxy_read_timeout ${NGINX_PROXY_READ_TIMEOUT};
+
+        # 保留客户端原始访问信息，方便后端记录真实域名、IP 和协议。
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

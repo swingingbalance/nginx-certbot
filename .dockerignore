@@ -1,0 +1,6 @@
+.git
+.codegraph
+.env
+tests
+*.log
+README.md

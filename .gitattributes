@@ -1,0 +1,12 @@
+# Keep repository text files Linux-friendly, especially shell scripts used inside containers.
+* text=auto eol=lf
+
+*.sh text eol=lf
+*.template text eol=lf
+Dockerfile text eol=lf
+.env text eol=lf
+.editorconfig text eol=lf
+.dockerignore text eol=lf
+*.yml text eol=lf
+*.md text eol=lf
+*.ps1 text eol=lf

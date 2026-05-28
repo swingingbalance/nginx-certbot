@@ -1,0 +1,32 @@
+services:
+  nginx-certbot:
+    # 当前目录构建本镜像；生产环境可以改成你推送到镜像仓库后的 image。
+    build: .
+    image: nginx-certbot-auto:local
+    restart: unless-stopped
+    ports:
+      # HTTP-01 校验必须能从公网访问 80 端口。
+      - "80:80"
+      # 证书签发成功后，业务流量走 443。
+      - "443:443"
+    # 所有环境变量统一放在 .env，避免 docker-compose.yml 里散落配置。
+    env_file:
+      - .env
+    volumes:
+      # 持久化证书、账户和续期配置。
+      - letsencrypt:/etc/letsencrypt
+      # HTTP-01 challenge 文件目录，nginx 和 certbot 共用。
+      - certbot-webroot:/var/www/certbot
+    depends_on:
+      - app
+
+  app:
+    # 示例后端服务；实际项目中替换成你的业务镜像。
+    image: nginx:alpine
+    restart: unless-stopped
+
+volumes:
+  # 保存 /etc/letsencrypt，容器重建后继续复用旧证书。
+  letsencrypt:
+  # 保存 ACME challenge webroot。
+  certbot-webroot:
